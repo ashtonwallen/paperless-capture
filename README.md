@@ -1,45 +1,58 @@
 # Paperless Capture
 
-Paperless Capture is a web app, built for phones, that gets paper documents into a [Paperless-ngx](https://docs.paperless-ngx.com/) archive with as little effort as possible.
+Scan paper with your phone and send it to your
+[Paperless-ngx](https://docs.paperless-ngx.com/) archive. Captures wait in an
+outbox on the device if the phone is offline or the server is unavailable.
 
-## What it does
+## Run it
 
-| Feature | What it does |
-| --- | --- |
-| Capture | Opens the camera and crops, straightens and cleans up each photo on the device. PDFs and other files can be added from the picker, by drag-and-drop or from the phone's Share menu. |
-| Checks | Flags blurry, dark, cut-off and blank pages. Blank backs are dropped. |
-| Batches | Splits a stack at blank sheets. You can also scan the fronts and then the backs, and it interleaves them. |
-| Outbox | Keeps captures on the phone until Paperless confirms them. If the phone is offline or the server is down, it retries on its own. |
-| Duplicates | Catches duplicates by checksum before upload, and catches re-scans by page fingerprint. |
-| Review | Once Paperless reads the text, suggests the sender, type, tags, amount, due date and a title in your house style. You can file it with one tap. |
-| Follow-ups | Lets you mark a document Pay, Reply, Renewal, Warranty or Tax with a date. *Coming up* lists what's due. |
-| Find | Runs a full-text search across the archive. |
+Use Node.js 18 or newer. There are no packages to install.
 
-## Privacy
+```sh
+cp .env.example .env
+```
 
-Image work, PDF building and text parsing run on the device. The page talks only to its own server, and the server forwards only `/api/*` to your Paperless. It doesn't use any third-party services, CDNs or analytics. The API token stays in the browser.
+Set `PAPERLESS_URL` in `.env` to the address your server uses to reach
+Paperless-ngx, then start Capture.
 
-## Run
-
-Needs Node 18+. It has no dependencies, so there's no `npm install` step.
-
-```bash
-cp .env.example .env    # set PAPERLESS_URL
+```sh
 node server.js
 ```
 
-Open `http://<this-machine>:8484` and paste your Paperless API token.
+Open `http://<this-machine>:8484` and enter your Paperless API token. Serve
+Capture over HTTPS to open it offline, install it on a phone's home screen or
+send files from the phone's Share menu. Use the same reverse proxy as
+Paperless-ngx, or set `TLS_CERT` and `TLS_KEY`.
 
-On a phone, HTTPS is needed to launch offline, install to the home screen and use Share to Capture. Put it behind the same reverse proxy as Paperless, or set `TLS_CERT` and `TLS_KEY`.
+To try it without a Paperless archive, run the mock server and open
+<http://localhost:8484> with token `test-token`.
 
-To try it without an archive, run the mock server:
-
-```bash
-node dev/dev.js    # mock Paperless + the app on http://localhost:8484, token: test-token
+```sh
+node dev/dev.js
 ```
 
-[docs/GUIDE.md](docs/GUIDE.md) has Docker, scanners, email and known limits.
+The [setup guide](docs/GUIDE.md) covers Docker, scanners, email and known limits.
 
-## License
+## Capture and file
 
-MIT
+- Photograph pages or add files with the picker, drag-and-drop or the phone's
+  Share menu. Capture crops, straightens and cleans up images, flags blurry,
+  dark, cut-off or blank pages and can leave out blank backs.
+- Scan a stack with blank sheets between documents. For double-sided stacks,
+  scan the fronts first and the backs second to interleave the pages.
+- The outbox retries until Paperless confirms the upload. Checksums catch exact
+  duplicates, and page fingerprints help spot re-scans.
+- After Paperless runs OCR, review suggested correspondents, types, tags,
+  amounts and due dates. Capture also proposes a title using the sender,
+  type and month by default. File the document from the review screen.
+- Use **Coming up** to track documents you marked Pay, Reply, Renewal,
+  Warranty or Tax. Use full-text search to find documents in the archive.
+
+## Where the data goes
+
+Image processing, PDF assembly and text parsing happen on the device. The
+browser stores the Paperless API token. It talks to the Capture server, which
+forwards `/api/*` requests to the Paperless address you configured. Capture
+uses no external services, CDNs or analytics.
+
+[MIT](LICENSE).
