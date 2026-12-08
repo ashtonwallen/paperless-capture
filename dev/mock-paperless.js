@@ -115,12 +115,14 @@ http.createServer(async (req, res) => {
     return json(res, 200, uuid);
   }
   if (p === '/api/tasks/') {
+    // API v10 shape (Paperless-ngx 3.x): paginated, lowercase status, result_data.
     const t = tasks.get(q.get('task_id'));
-    if (!t) return json(res, 200, []);
-    if (Date.now() - t.at < 3000) return json(res, 200, [{ task_id: q.get('task_id'), status: 'STARTED' }]);
-    if (t.dup) return json(res, 200, [{ status: 'FAILURE', result: `Not consuming x.pdf: It is a duplicate of ${t.dup.title} (#${t.dup.id})` }]);
+    const one = (r) => json(res, 200, page([{ task_id: q.get('task_id'), task_type: 'consume_file', related_document_ids: [], ...r }]));
+    if (!t) return json(res, 200, page([]));
+    if (Date.now() - t.at < 3000) return one({ status: 'started', result_data: null });
+    if (t.dup) return one({ status: 'failure', result_data: { duplicate_of: t.dup.id, reason: 'Duplicate' }, related_document_ids: [t.dup.id] });
     t.docId ??= t.create();
-    return json(res, 200, [{ status: 'SUCCESS', result: `Success. New document id ${t.docId} created`, related_document: String(t.docId) }]);
+    return one({ status: 'success', result_data: { document_id: t.docId }, related_document_ids: [t.docId] });
   }
   if ((m = p.match(/^\/api\/(correspondents|document_types|tags|custom_fields)\/$/))) {
     if (req.method === 'POST') {

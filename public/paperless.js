@@ -10,7 +10,8 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = 'GET', body, form, raw, signal } = {}) {
-  const headers = { Accept: 'application/json; version=5', Authorization: `Token ${getToken()}` };
+  // Paperless-ngx 3.x accepts API versions 9 and 10 only.
+  const headers = { Accept: 'application/json; version=10', Authorization: `Token ${getToken()}` };
   let payload;
   if (form) payload = form;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -76,9 +77,20 @@ export async function upload(file, filename, meta = {}) {
   return api('documents/post_document/', { method: 'POST', form }); // -> task uuid
 }
 
+// Returns { status: PENDING|STARTED|SUCCESS|FAILURE, result, related_document }.
+// API v10 reports lowercase statuses and a result_data object; older servers send that shape directly.
 export async function task(uuid) {
   const r = await api(`tasks/?task_id=${encodeURIComponent(uuid)}`);
-  return Array.isArray(r) ? r[0] : r?.results?.[0];
+  const t = Array.isArray(r) ? r[0] : r?.results?.[0];
+  if (!t || !('result_data' in t)) return t;
+  const d = t.result_data || {};
+  let status = String(t.status || '').toUpperCase();
+  if (status === 'REVOKED') status = 'FAILURE';
+  if (d.duplicate_of && !d.document_id) {
+    return { status: 'FAILURE', result: `It is a duplicate of document #${d.duplicate_of}`, related_document: null };
+  }
+  return { status, result: d.error_message || d.reason || (d.document_id ? `New document id ${d.document_id} created` : ''),
+    related_document: d.document_id ?? t.related_document_ids?.[0] ?? null };
 }
 
 export const doc = (id) => api(`documents/${id}/`);
