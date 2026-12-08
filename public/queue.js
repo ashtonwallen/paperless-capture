@@ -119,31 +119,22 @@ async function park(it, status, error, extra = {}) {
 }
 
 async function uploadMeta(meta = {}) {
-  const out = { title: meta.title, created: meta.created, correspondent: meta.correspondent, document_type: meta.document_type, tags: [...(meta.tags || [])] };
-  if (meta.important) out.tags.push((await pl.ensureTag(...pl.TAGS.important)).id);
-  if (meta.action) out.tags.push((await pl.ensureTag(...pl.TAGS.action)).id);
-  return out;
+  return { title: meta.title, created: meta.created, correspondent: meta.correspondent, document_type: meta.document_type, tags: [...(meta.tags || [])] };
 }
 
-// Paperless confirmed the document. Attach the extras, then (and only then) drop the local copy.
+// Paperless confirmed the document. Then (and only then) drop the local copy.
 async function finish(it, docId) {
   const meta = it.meta || {};
-  const fields = [];
-  if (meta.dueDate) fields.push({ field: (await pl.ensureField(...pl.FIELDS.due)).id, value: meta.dueDate });
-  if (meta.amount) fields.push({ field: (await pl.ensureField(...pl.FIELDS.amount)).id, value: meta.amount });
-  if (meta.action) fields.push({ field: (await pl.ensureField(...pl.FIELDS.action)).id, value: meta.action });
-  if (fields.length) {
-    // Keep any fields Paperless workflows already set; ours replace same-named ones.
-    const current = (await pl.doc(docId)).custom_fields || [];
-    const mine = new Set(fields.map((f) => f.field));
-    await pl.patchDoc(docId, { custom_fields: [...current.filter((c) => !mine.has(c.field)), ...fields] });
+  let doc = await pl.doc(docId);
+  // Named while scanning: it's filed. Take it out of the Paperless inbox so it isn't listed for review.
+  const named = !!meta.title;
+  if (named) {
+    const inbox = new Set((await pl.tags()).filter((t) => t.is_inbox_tag).map((t) => t.id));
+    if (doc.tags.some((t) => inbox.has(t))) doc = await pl.patchDoc(docId, { tags: doc.tags.filter((t) => !inbox.has(t)) });
   }
-  if (meta.note) await pl.addNote(docId, meta.note);
-
-  const doc = await pl.doc(docId);
   await store.put('saved', {
     id: it.id, docId, title: doc.title, savedAt: Date.now(), capturedAt: it.createdAt,
-    phash: it.phash || null, md5: it.md5 || null, reviewed: !!meta.reviewed, pages: it.pages || null,
+    phash: it.phash || null, md5: it.md5 || null, reviewed: named, pages: it.pages || null,
   });
   await store.del('queue', it.id);
   emit({ type: 'saved', item: it, docId, doc });

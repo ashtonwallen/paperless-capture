@@ -22,6 +22,19 @@ const docs = [
   { id: 3, title: 'Dr. Patel Letter 2026-10', correspondent: 2, document_type: 2, tags: [3], created: '2026-10-11', added: '2026-10-12T10:00:00Z', content: 'Appointment', checksum: 'c', custom_fields: [] },
 ];
 
+const SAMPLE_PDF = (() => {
+  const NL = '\n';
+  const text = 'BT /F1 24 Tf 72 700 Td (Sample document) Tj ET';
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${text.length} >>${NL}stream${NL}${text}${NL}endstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let out = '%PDF-1.4' + NL; const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj${NL}${o}${NL}endobj${NL}`; });
+  const x = out.length;
+  out += `xref${NL}0 ${objs.length + 1}${NL}0000000000 65535 f ${NL}` + offs.map((o) => String(o).padStart(10, '0') + ' 00000 n ' + NL).join('');
+  return out + `trailer${NL}<< /Size ${objs.length + 1} /Root 1 0 R >>${NL}startxref${NL}${x}${NL}%%EOF${NL}`;
+})();
+
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const page = (results) => ({ count: results.length, next: null, previous: null, results });
 const readBody = (req) => new Promise((r) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
@@ -66,7 +79,7 @@ http.createServer(async (req, res) => {
     if (q.get('ordering') === '-added') r.sort((a, b) => b.added.localeCompare(a.added));
     return json(res, 200, page(r.slice(0, +q.get('page_size') || 25).map(view)));
   }
-  if ((m = p.match(/^\/api\/documents\/(\d+)\/(suggestions|thumb|metadata|notes)?\/?$/))) {
+  if ((m = p.match(/^\/api\/documents\/(\d+)\/(suggestions|thumb|metadata|notes|download|preview)?\/?$/))) {
     const d = docs.find((x) => x.id === +m[1]);
     if (!d) return json(res, 404, { detail: 'Not found.' });
     if (m[2] === 'suggestions') return json(res, 200, { correspondents: [1], document_types: [1], tags: [2], storage_paths: [], dates: ['2026-10-28', '2026-11-20'] });
@@ -75,6 +88,12 @@ http.createServer(async (req, res) => {
     if (m[2] === 'thumb') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"><rect width="60" height="80" fill="#fff"/><text x="8" y="20" font-size="10">#${d.id}</text><rect x="8" y="30" width="44" height="3" fill="#999"/><rect x="8" y="38" width="36" height="3" fill="#999"/></svg>`);
+    }
+    if (m[2] === 'download' || m[2] === 'preview') {
+      // Uploaded files are served back as-is; the sample documents get a one-page PDF.
+      const data = d.file || Buffer.from(SAMPLE_PDF, 'latin1');
+      res.writeHead(200, { 'content-type': d.fileType || 'application/pdf' });
+      return res.end(data);
     }
     if (req.method === 'PATCH') { Object.assign(d, JSON.parse(await readBody(req))); return json(res, 200, view(d)); }
     return json(res, 200, view(d));
@@ -88,7 +107,8 @@ http.createServer(async (req, res) => {
       const id = nextId++;
       docs.push({ id, title: parts.title?.[0] || files.document.filename.replace(/\.[^.]+$/, ''), correspondent: null, document_type: null,
         tags: [1, ...(parts.tags || []).map(Number)], created: '2026-11-04', added: new Date().toISOString(), checksum: sum, custom_fields: [],
-        original_file_name: files.document.filename,
+        original_file_name: files.document.filename, file: files.document.data,
+        fileType: /\.pdf$/i.test(files.document.filename) ? 'application/pdf' : /\.png$/i.test(files.document.filename) ? 'image/png' : 'image/jpeg',
         content: 'CITY POWER\nInvoice date 28.10.2026\nAmount due: EUR 94.37\nPlease pay by 20 November 2026.' });
       return id;
     } });

@@ -35,6 +35,10 @@ const MIME = {
   '.png': 'image/png',
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.ttf': 'font/ttf',
+  '.pfb': 'application/octet-stream',
 };
 
 // Headers that should not be passed between hops.
@@ -80,7 +84,7 @@ function serveStatic(req, res) {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       // Documents never leave for third parties: the page may only talk to this server.
-      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'",
+      'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; font-src 'self' data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'",
     });
     res.end(data);
   });

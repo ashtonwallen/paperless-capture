@@ -33,20 +33,23 @@ node dev/dev.js
 
 The [setup guide](docs/GUIDE.md) covers Docker, scanners, email and known limits.
 
-## Capture and file
+## Scan, name and find
 
 - Photograph pages or add files with the picker, drag-and-drop or the phone's
-  Share menu. Capture crops, straightens and cleans up images, flags blurry,
-  dark, cut-off or blank pages and can leave out blank backs.
+  Share menu. Capture finds the sheet in the photo, straightens it and cleans
+  it up. You can drag the corners with a magnifier if it gets one wrong. It
+  flags blurry, dark, cut-off or blank pages and can leave out blank backs.
+- Type a name at the top of the scan screen while you add pages. A stack split
+  into several documents gets a name field for each one.
+- Clean scans can keep a colour copy of each page inside the same PDF, so the
+  archive has both the readable black-and-white version and the original look.
 - Scan a stack with blank sheets between documents. For double-sided stacks,
   scan the fronts first and the backs second to interleave the pages.
 - The outbox retries until Paperless confirms the upload. Checksums catch exact
   duplicates, and page fingerprints help spot re-scans.
-- After Paperless runs OCR, review suggested correspondents, types, tags,
-  amounts and due dates. Capture also proposes a title using the sender,
-  type and month by default. File the document from the review screen.
-- Use **Coming up** to track documents you marked Pay, Reply, Renewal,
-  Warranty or Tax. Use full-text search to find documents in the archive.
+- Tap any document to see its pages, switch between the scan and the colour
+  copy, or edit its name, date, sender, type and tags. Paperless runs OCR, so
+  full-text search finds documents by any word on the page.
 
 ## Where the data goes
 

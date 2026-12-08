@@ -4,7 +4,7 @@ import * as queue from './queue.js';
 import * as store from './store.js';
 import { buildPdf } from './pdf.js';
 import { md5 } from './md5.js';
-import { findAmount, findDueDate, styledTitle } from './extract.js';
+import { styledTitle } from './extract.js';
 
 // ---------- tiny DOM helper ----------
 function h(tag, props = {}, ...kids) {
@@ -25,19 +25,22 @@ const $ = (s) => document.querySelector(s);
 const fmtDate = (v) => new Date(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + 'T12:00:00' : v)
   .toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-const today = () => new Date().toISOString().slice(0, 10);
-const daysUntil = (iso) => Math.round((new Date(iso + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 864e5);
 
 // ---------- settings ----------
 const SETTINGS_KEY = 'pc.settings';
 const settings = Object.assign(
-  { titlePattern: '{sender} {type} {month}', mode: 'document', remindDays: 7, split: 'one', skipBlank: true },
+  { titlePattern: '{sender} {type} {month}', mode: 'document', split: 'one', skipBlank: true, keepColour: true },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })(),
 );
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
 
 // ---------- capture session (pages persisted so nothing is lost if the app closes) ----------
-const session = { pages: [], files: [], details: {}, split: settings.split, skipBlank: settings.skipBlank };
+// names: what you typed for each document in this capture. Key 'doc' when it's one document,
+// otherwise the id of the document's first page (or of the added file).
+const NAMES_KEY = 'pc.sessionNames';
+const session = { pages: [], files: [], names: (() => { try { return JSON.parse(localStorage.getItem(NAMES_KEY)) || {}; } catch { return {}; } })(),
+  split: settings.split, skipBlank: settings.skipBlank };
+const saveNames = () => { try { localStorage.setItem(NAMES_KEY, JSON.stringify(session.names)); } catch { /* ignore */ } };
 
 async function persistPage(p) {
   await store.put('session', { id: p.id, kind: 'page', order: p.order, raw: p.rawBlob, corners: p.corners, found: p.found,
@@ -116,7 +119,8 @@ async function clearSession() {
   for (const f of session.files) await store.del('session', f.id);
   session.pages = [];
   session.files = [];
-  session.details = {};
+  session.names = {};
+  saveNames();
 }
 
 async function reorder(id, delta) {
@@ -136,7 +140,7 @@ async function interleaveDuplex() {
   const merged = fronts.flatMap((f, i) => [f, backs[i]]);
   merged.forEach((p, i) => { p.order = i + 1; });
   for (const p of merged) await persistPage(p);
-  toast('Pages interleaved: front, back, front, back…');
+  toast('Pages interleaved');
 }
 
 // ---------- saving ----------
@@ -158,15 +162,19 @@ function plannedDocuments() {
   return groups;
 }
 
+// Which name belongs to which document in the capture (see session.names).
+const nameKey = (group, single) => (single ? 'doc' : group[0].id);
+const nameOfGroup = (group, single) => (session.names[nameKey(group, single)] || '').trim();
+
 async function saveSession() {
   const groups = plannedDocuments();
-  if (!groups.length && !session.files.length) return toast('Nothing to save yet — every page looks blank.');
+  if (!groups.length && !session.files.length) return toast('All pages are blank. Nothing to save.');
 
   const problems = groups.flat().filter((p) => !p.ack && (p.quality.blurry || p.cutOff || p.quality.dark));
   if (problems.length) {
-    const ok = await confirmDialog(`${problems.length} page${problems.length > 1 ? 's look' : ' looks'} hard to read`,
-      problems.map((p) => pageWarnings(p).join(', ')).join(' · ') + '. Saving anyway may give poor search results.',
-      'Save anyway', 'Go back');
+    const ok = await confirmDialog(`${problems.length} page${problems.length > 1 ? 's' : ''} may be hard to read`,
+      problems.map((p) => pageWarnings(p).join(', ')).join(' · ') + '. Text search may miss words on these pages.',
+      'Save', 'Go back');
     if (!ok) return;
   }
 
@@ -177,53 +185,49 @@ async function saveSession() {
     const now = new Date(), pad = (n) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
     const single = groups.length + session.files.length === 1;
-    const meta = single ? detailsToMeta(session.details) : {};
     let n = 0;
 
     for (const group of groups) {
+      const title = nameOfGroup(group, single);
       const phash = img.dhash(group[0].page);
       const recentCut = Date.now() - 120 * 864e5;
       const twin = [...history.filter((r) => r.savedAt > recentCut), ...outbox]
         .find((r) => r.phash && r.phash.length === phash.length && img.hammingHex(r.phash, phash) <= 12);
       if (twin) {
-        const when = twin.savedAt ? `saved ${fmtDate(twin.savedAt)}` : 'already waiting to upload';
-        const ok = await confirmDialog('This looks like a document you already scanned',
-          `${twin.title || twin.meta?.title || 'A capture'} (${when}). Save it again?`, 'Save again', 'Skip it');
+        const when = twin.savedAt ? `saved ${fmtDate(twin.savedAt)}` : 'waiting to upload';
+        const ok = await confirmDialog('Possible duplicate',
+          `This looks like ${twin.title || twin.meta?.title || 'an earlier scan'} (${when}).`, 'Save anyway', 'Skip');
         if (!ok) continue;
       }
-      const jpegs = [];
-      for (const p of group) {
+      const jpegs = [], colour = [];
+      for (const [i, p] of group.entries()) {
         const blob = await img.toJpeg(p.page, p.mode === 'document' ? 0.8 : 0.85);
         jpegs.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width: p.page.width, height: p.page.height });
+        // Clean scans drop the colour. Keep a colour copy of the page inside the PDF if asked to.
+        if (settings.keepColour && p.mode === 'document') {
+          const c = await img.toJpeg(img.colourPage(p.raw, p), 0.75);
+          colour.push({ name: `colour-page-${String(i + 1).padStart(3, '0')}.jpg`, mime: 'image/jpeg', data: new Uint8Array(await c.arrayBuffer()) });
+        }
       }
-      const pdf = buildPdf(jpegs, meta.title || '');
+      const pdf = buildPdf(jpegs, title, colour);
       const sum = md5(new Uint8Array(await pdf.arrayBuffer()));
       await queue.enqueue({ file: pdf, filename: `scan-${stamp}${groups.length > 1 ? '-' + (++n) : ''}.pdf`, md5: sum, phash,
-        pages: group.length, meta, thumb: await img.toJpeg(img.thumb(group[0].page, 200), 0.7) });
+        pages: group.length, meta: { title: title || undefined }, thumb: await img.toJpeg(img.thumb(group[0].page, 200), 0.7) });
     }
     for (const f of session.files) {
+      const title = (session.names[single ? 'doc' : f.id] || '').trim();
       const sum = md5(new Uint8Array(await f.file.arrayBuffer()));
-      await queue.enqueue({ file: f.file, filename: f.name, md5: sum, pages: null, meta: single ? meta : {} });
+      await queue.enqueue({ file: f.file, filename: f.name, md5: sum, pages: null, meta: { title: title || undefined } });
     }
     await clearSession();
     view = 'home';
     render();
-    toast(navigator.onLine ? 'In the outbox — sending to your archive' : 'Offline — kept safely, will send when you’re back online');
+    toast(navigator.onLine ? 'Uploading' : 'Offline. It will upload when you’re back online.');
   } catch (e) {
     toast('Could not save: ' + e.message, { error: true });
   } finally {
     busy.remove();
   }
-}
-
-function detailsToMeta(d) {
-  return {
-    title: d.title?.trim() || undefined,
-    note: d.note?.trim() || undefined,
-    important: !!d.important,
-    action: d.needsAction ? (d.actionKind || 'To do') : undefined,
-    dueDate: d.needsAction && d.dueDate ? d.dueDate : undefined,
-  };
 }
 
 // ---------- UI state ----------
@@ -249,7 +253,7 @@ const camInput = h('input', { type: 'file', accept: 'image/*', capture: 'environ
     if (!files.length) return;
     const replace = camInput.dataset.replace;
     delete camInput.dataset.replace;
-    const busy = toast('Straightening and cleaning up…', { sticky: true });
+    const busy = toast('Processing…', { sticky: true });
     try {
       for (const f of files) await addImage(f, replace);
     } catch (err) {
@@ -299,19 +303,17 @@ async function renderHome(main) {
   const pending = session.pages.length + session.files.length;
   if (pending) {
     main.append(h('button', { class: 'resume card', onclick: () => { view = 'session'; render(); } },
-      h('strong', {}, `Capture in progress — ${pending} item${pending > 1 ? 's' : ''}`), h('span', {}, 'Continue')));
+      h('strong', {}, `Unsaved scan: ${pending} ${pending > 1 ? 'pages' : 'page'}`), h('span', {}, 'Open')));
   }
   const sections = {
-    outbox: section('Outbox', 'Kept on this device until your archive confirms it.'),
-    review: section('Needs review', 'Check the suggested details, then it’s filed.'),
-    due: section('Coming up', 'Bills, renewals and anything marked as needing action.'),
+    outbox: section('Uploading', 'Kept on this phone until the archive has it.'),
+    review: section('Unnamed'),
     recent: section('Recently added'),
   };
   homeSections = sections;
   main.append(...Object.values(sections).map((s) => s.el));
   renderOutbox(sections.outbox);
   renderReview(sections.review);
-  renderDue(sections.due);
   renderRecent(sections.recent);
 }
 
@@ -320,13 +322,13 @@ function section(title, hint) {
   const count = h('span', { class: 'count' });
   const el = h('section', { class: 'section' }, h('h2', {}, title, count), hint && h('p', { class: 'hint' }, hint), body);
   return { el, body, count, set(nodes, n) {
-    body.replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'empty' }, 'Nothing here.')]));
+    body.replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'empty' }, 'None')]));
     count.textContent = n ? String(n) : '';
     el.classList.toggle('quiet', !n);
   } };
 }
 
-const STATUS = { waiting: 'Waiting', sending: 'Sending…', processing: 'Reading text…', failed: 'Needs attention', duplicate: 'Possible duplicate' };
+const STATUS = { waiting: 'Waiting', sending: 'Uploading', processing: 'Reading text', failed: 'Failed', duplicate: 'Duplicate' };
 
 async function renderOutbox(sec) {
   const items = await queue.items();
@@ -338,7 +340,7 @@ async function renderOutbox(sec) {
       if (it.duplicateOf && pl.docLink(it.duplicateOf)) actions.push(h('a', { class: 'btn small ghost', href: pl.docLink(it.duplicateOf), target: '_blank', rel: 'noopener' }, 'View existing'));
       actions.push(h('button', { class: 'btn small', onclick: () => queue.retry(it.id, { allowDuplicate: true }) }, 'Save anyway'));
       actions.push(h('button', { class: 'btn small ghost', onclick: async () => {
-        if (await confirmDialog('Discard this capture?', 'The copy already in your archive is kept. This only removes the duplicate from this device.', 'Discard', 'Keep')) queue.discard(it.id);
+        if (await confirmDialog('Discard this scan?', 'The copy already in the archive is kept. This removes the duplicate from this phone.', 'Discard', 'Keep')) queue.discard(it.id);
       } }, 'Discard'));
     }
     if (it.status === 'waiting' && it.nextTry) actions.push(h('button', { class: 'btn small ghost', onclick: () => queue.retry(it.id) }, 'Try now'));
@@ -346,7 +348,7 @@ async function renderOutbox(sec) {
       t ? h('img', { class: 'thumb', src: t, alt: '' }) : h('div', { class: 'thumb file' }, 'PDF'),
       h('div', { class: 'grow' },
         h('div', { class: 'title' }, it.meta?.title || it.filename),
-        h('div', { class: 'sub' }, h('span', { class: 'pill' }, STATUS[it.status] || it.status), ' ', `captured ${fmtTime(it.createdAt)}`),
+        h('div', { class: 'sub' }, h('span', { class: 'pill' }, STATUS[it.status] || it.status), ' ', `scanned ${fmtTime(it.createdAt)}`),
         it.error && it.status !== 'processing' && h('div', { class: 'sub err' }, it.error),
         actions.length ? h('div', { class: 'row-actions' }, actions) : null),
     );
@@ -368,53 +370,15 @@ async function needsReview() {
 
 async function renderReview(sec) {
   const list = await needsReview();
-  sec.set(list.map((r) => docRow(r.docId, r.title, `added ${fmtDate(r.when)}`, () => openEditor(r.docId, r.localId), 'Review')), list.length);
-}
-
-async function dueItems() {
-  const tag = (await pl.tags()).find((t) => t.name === pl.TAGS.action[0]);
-  if (!tag) return [];
-  const fields = await pl.customFields();
-  const dueF = fields.find((f) => f.name === pl.FIELDS.due[0]);
-  const actF = fields.find((f) => f.name === pl.FIELDS.action[0]);
-  const amtF = fields.find((f) => f.name === pl.FIELDS.amount[0]);
-  const docs = (await pl.byTag(tag.id)).results;
-  const val = (d, f) => f && d.custom_fields?.find((c) => c.field === f.id)?.value;
-  return docs.map((d) => ({ doc: d, due: val(d, dueF), action: val(d, actF), amount: val(d, amtF) }))
-    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-}
-
-async function renderDue(sec) {
-  try {
-    const items = await dueItems();
-    sec.set(items.map(({ doc, due, action, amount }) => {
-      const d = due ? daysUntil(due) : null;
-      const when = due == null ? 'no date' : d < 0 ? `${-d} day${d === -1 ? '' : 's'} overdue` : d === 0 ? 'due today' : `in ${d} day${d === 1 ? '' : 's'}`;
-      const row = docRow(doc.id, doc.title, [action, amount && formatMoney(amount), when].filter(Boolean).join(' · '), () => openEditor(doc.id), 'Edit');
-      if (d != null && d <= settings.remindDays) row.classList.add(d < 0 ? 'overdue' : 'soon');
-      row.querySelector('.row-actions')?.prepend(h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); markDone(doc); } }, 'Done'));
-      return row;
-    }), items.filter((i) => i.due && daysUntil(i.due) <= settings.remindDays).length);
-  } catch (e) {
-    sec.set([h('div', { class: 'empty' }, pl.isOffline(e) ? 'Archive not reachable right now.' : e.message)], 0);
-  }
-}
-
-const formatMoney = (v) => { const m = String(v).match(/^([A-Z]{3})?(-?[\d.]+)$/); return m ? `${m[1] ? m[1] + ' ' : ''}${m[2]}` : v; };
-
-async function markDone(doc) {
-  const tag = (await pl.tags()).find((t) => t.name === pl.TAGS.action[0]);
-  await pl.patchDoc(doc.id, { tags: doc.tags.filter((t) => t !== tag?.id) });
-  toast(`“${doc.title}” marked done`);
-  render();
+  sec.set(list.map((r) => docRow(r.docId, r.title, `added ${fmtDate(r.when)}`, () => openEditor(r.docId, r.localId), 'Name')), list.length);
 }
 
 async function renderRecent(sec) {
   try {
     const r = await pl.recent(12);
-    sec.set(r.results.map((d) => docRow(d.id, d.title, `added ${fmtDate(Date.parse(d.added))}`, () => openEditor(d.id), 'Edit')), 0);
+    sec.set(r.results.map((d) => docRow(d.id, d.title, `added ${fmtDate(Date.parse(d.added))}`, () => openViewer(d.id, d.title))), 0);
   } catch (e) {
-    sec.set([h('div', { class: 'empty' }, pl.isOffline(e) ? 'Archive not reachable right now. New captures are kept in the outbox.' : e.message)], 0);
+    sec.set([h('div', { class: 'empty' }, pl.isOffline(e) ? 'Archive not reachable. New scans wait in Uploading.' : e.message)], 0);
   }
 }
 
@@ -424,7 +388,7 @@ function docRow(id, title, sub, onOpen, label) {
   return h('div', { class: 'row tappable', onclick: onOpen, role: 'button', tabindex: 0, onkeydown: (e) => e.key === 'Enter' && onOpen() },
     thumb,
     h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)),
-    h('div', { class: 'row-actions' }, h('span', { class: 'btn small ghost' }, label)));
+    label ? h('div', { class: 'row-actions' }, h('span', { class: 'btn small ghost' }, label)) : null);
 }
 
 // ---------- capture session view ----------
@@ -439,20 +403,36 @@ function renderSession(main) {
       h('button', { class: session.split === v ? 'on' : '', role: 'radio', 'aria-checked': session.split === v,
         onclick: () => { session.split = settings.split = v; saveSettings(); render(); } }, label)));
 
+  const docCount = groups.length + session.files.length;
+  const single = docCount <= 1;
+  const nameInput = (key, label, placeholder = 'Name') => h('label', { class: 'field name-field' }, label ? h('span', {}, label) : null,
+    h('input', { value: session.names[key] || '', placeholder, autocomplete: 'off', enterkeyhint: 'done',
+      oninput: (e) => { session.names[key] = e.target.value; saveNames(); } }));
+  const pageRange = (g) => { const a = pages.indexOf(g[0]) + 1, b = pages.indexOf(g[g.length - 1]) + 1; return a === b ? `page ${a}` : `pages ${a}–${b}`; };
+
   main.append(
     h('div', { class: 'session-head' },
-      h('h1', {}, pages.length ? `${pages.length} page${pages.length > 1 ? 's' : ''}` : 'New capture'),
+      h('h1', {}, pages.length ? `${pages.length} page${pages.length > 1 ? 's' : ''}` : 'New scan'),
       h('div', { class: 'head-actions' },
-        h('button', { class: 'btn ghost small', onclick: async () => { await interleaveDuplex(); render(); } }, 'Interleave backs'),
+        pages.length > 1 ? h('button', { class: 'btn ghost small', onclick: async () => { await interleaveDuplex(); render(); } }, 'Interleave backs') : null,
         h('button', { class: 'btn ghost small', onclick: async () => {
-          if (await confirmDialog('Discard this capture?', 'Pages that haven’t been saved will be removed from this device.', 'Discard', 'Keep')) {
+          if (await confirmDialog('Discard this scan?', 'Unsaved pages are deleted from this phone.', 'Discard', 'Keep')) {
             await clearSession(); view = 'home'; render();
           } } }, 'Discard'))),
-    pages.length > 1 ? splitSel : null,
+    single ? nameInput('doc', null, 'Name this document') : '',
+    pages.length > 1 ? splitSel : '',
     session.split === 'one' && pages.length ? h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: session.skipBlank, onchange: (e) => { session.skipBlank = settings.skipBlank = e.target.checked; saveSettings(); render(); } }),
-      ' Leave out blank pages (e.g. empty backs)') : null,
+      ' Skip blank pages') : '',
   );
+  if (!single) {
+    // Switched from one document to several: the name typed so far goes to the first one.
+    const firstKey = groups[0]?.[0]?.id ?? session.files[0]?.id;
+    if (session.names.doc && firstKey && !session.names[firstKey]) { session.names[firstKey] = session.names.doc; saveNames(); }
+    main.append(h('div', { class: 'card names' },
+      groups.map((g, i) => nameInput(g[0].id, `Document ${i + 1} (${pageRange(g)})`)),
+      session.files.map((f) => nameInput(f.id, f.name))));
+  }
 
   const grid = h('div', { class: 'pages' });
   pages.forEach((p, i) => {
@@ -475,7 +455,7 @@ function renderSession(main) {
       h('div', { class: 'page-meta' },
         h('span', { class: 'num' }, `${i + 1}`),
         groups.length > 1 && docOf.get(p.id) ? h('span', { class: 'pill' }, `Doc ${docOf.get(p.id)}`) : null,
-        warn.length ? h('span', { class: 'pill ' + (p.quality.blank ? '' : 'warnpill') }, warn.join(', ')) : h('span', { class: 'pill ok' }, 'Looks good')),
+        warn.length ? h('span', { class: 'pill ' + (p.quality.blank ? '' : 'warnpill') }, warn.join(', ')) : null),
       h('div', { class: 'page-tools' },
         h('button', { class: 'icon', title: 'Move earlier', 'aria-label': 'Move earlier', disabled: i === 0, onclick: async () => { await reorder(p.id, -1); render(); } }, '←'),
         h('button', { class: 'icon', title: 'Rotate', 'aria-label': 'Rotate', onclick: async () => { p.rotation = (p.rotation + 1) % 4; reprocess(p); await persistPage(p); render(); } }, '↻'),
@@ -490,29 +470,8 @@ function renderSession(main) {
   }
   grid.append(h('button', { class: 'page add', onclick: scan }, h('span', {}, '+'), 'Add page'));
   main.append(grid);
-
-  if (groups.length + session.files.length <= 1) main.append(detailsForm());
-  else main.append(h('p', { class: 'hint' }, `These will be saved as ${groups.length + session.files.length} separate documents. You can review each one after it’s read.`));
 }
 
-function detailsForm() {
-  const d = session.details;
-  const set = (k) => (e) => { d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (k === 'needsAction') render(); };
-  return h('details', { class: 'card details', open: Object.values(d).some(Boolean) },
-    h('summary', {}, 'Add details now (optional)'),
-    h('p', { class: 'hint' }, 'Title, sender, type and tags are suggested after your archive reads the text.'),
-    field('Title', h('input', { value: d.title || '', placeholder: 'Leave blank for a suggestion', oninput: set('title') })),
-    field('Note', h('textarea', { rows: 2, value: d.note || '', oninput: set('note') })),
-    h('div', { class: 'toggles' },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.important, onchange: set('important') }), ' Important'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.needsAction, onchange: set('needsAction') }), ' Needs action')),
-    d.needsAction && h('div', { class: 'two' },
-      field('What', actionSelect(d.actionKind, set('actionKind'))),
-      field('By', h('input', { type: 'date', value: d.dueDate || '', oninput: set('dueDate') }))));
-}
-
-const ACTIONS = ['Pay', 'Reply', 'Renewal', 'Warranty', 'Tax', 'To do'];
-const actionSelect = (v, onchange) => h('select', { onchange }, ACTIONS.map((a) => h('option', { value: a, selected: a === (v || 'Pay') }, a)));
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
 
 // ---------- page editor (corners, rotate, look, retake) ----------
@@ -533,21 +492,40 @@ function openPageEditor(p) {
     ctx.beginPath(); corners.forEach(([x, y], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x * fit, y * fit)); ctx.closePath(); ctx.stroke();
     for (const [x, y] of corners) { ctx.beginPath(); ctx.arc(x * fit, y * fit, 11, 0, 7); ctx.fillStyle = 'rgba(77,163,255,.9)'; ctx.fill(); }
   };
-  let drag = -1;
+  let drag = -1, grab = [0, 0];
   const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * (cv.width / r.width) / fit, (e.clientY - r.top) * (cv.height / r.height) / fit]; };
+  // Magnifier: while dragging, shows the full-resolution photo around the corner, away from your finger.
+  const loupe = () => {
+    if (drag < 0) return;
+    const [x, y] = corners[drag], R = 56, zoomSrc = 36 / fit;
+    const lx = x * fit < cv.width / 2 ? cv.width - R - 8 : R + 8, ly = R + 8;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.clip();
+    ctx.drawImage(p.raw, x - zoomSrc, y - zoomSrc, zoomSrc * 2, zoomSrc * 2, lx - R, ly - R, R * 2, R * 2);
+    ctx.strokeStyle = '#4da3ff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(lx - 10, ly); ctx.lineTo(lx + 10, ly); ctx.moveTo(lx, ly - 10); ctx.lineTo(lx, ly + 10); ctx.stroke();
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  };
   cv.addEventListener('pointerdown', (e) => {
     const [x, y] = pos(e);
     let best = 1e9;
     corners.forEach(([cx, cy], i) => { const d = Math.hypot(cx - x, cy - y); if (d < best) { best = d; drag = i; } });
-    if (best * fit > 44) drag = -1; else cv.setPointerCapture(e.pointerId);
+    if (best * fit > 44) { drag = -1; return; }
+    // Move the corner by how far the finger moves, so it doesn't jump under the fingertip.
+    grab = [corners[drag][0] - x, corners[drag][1] - y];
+    cv.setPointerCapture(e.pointerId);
+    draw(); loupe();
   });
   cv.addEventListener('pointermove', (e) => {
     if (drag < 0) return;
     const [x, y] = pos(e);
-    corners[drag] = [Math.max(0, Math.min(p.raw.width, x)), Math.max(0, Math.min(p.raw.height, y))];
-    draw();
+    corners[drag] = [Math.max(0, Math.min(p.raw.width, x + grab[0])), Math.max(0, Math.min(p.raw.height, y + grab[1]))];
+    draw(); loupe();
   });
-  cv.addEventListener('pointerup', () => { drag = -1; });
+  const release = () => { drag = -1; draw(); };
+  cv.addEventListener('pointerup', release);
+  cv.addEventListener('pointercancel', release);
   draw();
 
   let mode = p.mode;
@@ -570,29 +548,25 @@ function openPageEditor(p) {
       h('button', { class: 'btn small', onclick: () => { camInput.dataset.replace = p.id; scan(); } }, 'Retake'),
       h('button', { class: 'btn small danger', onclick: async () => { await removeFromSession(p.id); closeSheet(); render(); } }, 'Remove page')),
     field('Look', modeSeg),
-    pageWarnings(p).length ? h('p', { class: 'hint' }, 'Flagged: ' + pageWarnings(p).join(', ') + '. Applying your changes marks this page as checked.') : null,
+    pageWarnings(p).length ? h('p', { class: 'hint' }, 'Flagged: ' + pageWarnings(p).join(', ') + '. Apply clears the warning.') : null,
   ], [h('button', { class: 'btn primary big grow', onclick: apply }, 'Apply')]);
 }
 
-// ---------- review / edit a document in the archive ----------
+// ---------- edit a document's details ----------
 async function openEditor(docId, localId) {
-  const sheet = openSheet('Loading…', [h('div', { class: 'muted' }, 'Fetching details from your archive…')]);
-  let doc, sug, corrs, types, allTags, fields;
+  const sheet = openSheet('Loading…', [h('div', { class: 'muted' }, 'Loading…')]);
+  let doc, sug, corrs, types, allTags;
   try {
-    [doc, sug, corrs, types, allTags, fields] = await Promise.all([pl.doc(docId), pl.suggestions(docId), pl.correspondents(), pl.documentTypes(), pl.tags(), pl.customFields()]);
+    [doc, sug, corrs, types, allTags] = await Promise.all([pl.doc(docId), pl.suggestions(docId), pl.correspondents(), pl.documentTypes(), pl.tags()]);
   } catch (e) {
-    sheet.setBody([h('p', { class: 'err' }, pl.isOffline(e) ? 'Your archive isn’t reachable right now. Try again when you’re back online.' : e.message)]);
+    sheet.setBody([h('p', { class: 'err' }, pl.isOffline(e) ? 'The archive isn’t reachable. Try again when you’re online.' : e.message)]);
     return;
   }
   const inboxIds = new Set(allTags.filter((t) => t.is_inbox_tag).map((t) => t.id));
-  const fieldId = (key) => fields.find((f) => f.name === pl.FIELDS[key][0])?.id;
-  const cf = (key) => doc.custom_fields?.find((c) => c.field === fieldId(key))?.value ?? '';
-  const text = doc.content || '';
 
   // Suggestions: what Paperless matched/learned, plus how you filed this sender before.
   const corrId = doc.correspondent ?? sug.correspondents?.[0] ?? null;
   const habits = await pl.filingHabits(corrId).catch(() => null);
-  const due = findDueDate(text), amount = findAmount(text);
   const firstTime = !doc.correspondent && !doc.document_type;
 
   const f = {
@@ -600,18 +574,8 @@ async function openEditor(docId, localId) {
     document_type: doc.document_type ?? sug.document_types?.[0] ?? habits?.document_type ?? null,
     tags: new Set([...doc.tags, ...(firstTime ? [...(sug.tags || []), ...(habits?.tags || [])] : [])].filter((t) => !inboxIds.has(t))),
     created: doc.created_date || String(doc.created).slice(0, 10),
-    amount: cf('amount') || (firstTime && amount ? amount.paperless : ''),
-    dueDate: cf('due') || (firstTime && due ? due.value : ''),
-    action: cf('action') || '',
     note: '',
   };
-  const actionTag = allTags.find((t) => t.name === pl.TAGS.action[0]);
-  const importantTag = allTags.find((t) => t.name === pl.TAGS.important[0]);
-  f.important = importantTag ? f.tags.has(importantTag.id) : false;
-  f.needsAction = (actionTag && f.tags.has(actionTag.id)) || (firstTime && !!due);
-  if (f.needsAction && !f.action) f.action = due?.kind || 'Pay';
-  if (actionTag) f.tags.delete(actionTag.id);
-  if (importantTag) f.tags.delete(importantTag.id);
 
   const nameOf = (list, id) => list.find((x) => x.id === id)?.name || '';
   const looksAuto = /^(scan-\d|img_|image|document|scan\b|\d{8})/i.test(doc.title) || doc.title === doc.original_file_name?.replace(/\.[^.]+$/, '');
@@ -645,7 +609,7 @@ async function openEditor(docId, localId) {
   const tagBox = h('div', { class: 'chips' });
   const drawTags = () => {
     const suggested = new Set([...(sug.tags || []), ...(habits?.tags || [])]);
-    const shown = allTags.filter((t) => !inboxIds.has(t.id) && t.name !== pl.TAGS.action[0] && t.name !== pl.TAGS.important[0])
+    const shown = allTags.filter((t) => !inboxIds.has(t.id))
       .sort((a, b) => (f.tags.has(b.id) - f.tags.has(a.id)) || (suggested.has(b.id) - suggested.has(a.id)) || (b.document_count || 0) - (a.document_count || 0));
     tagBox.replaceChildren(...shown.slice(0, 18).map((t) => h('button', { class: 'chip' + (f.tags.has(t.id) ? ' on' : suggested.has(t.id) ? ' sug' : ''),
       'aria-pressed': f.tags.has(t.id), onclick: () => { f.tags.has(t.id) ? f.tags.delete(t.id) : f.tags.add(t.id); drawTags(); } }, t.name)),
@@ -672,67 +636,145 @@ async function openEditor(docId, localId) {
   const dateChips = (sug.dates || []).filter((d) => d !== f.created).slice(0, 3);
   const created = h('input', { type: 'date', value: f.created, oninput: (e) => { f.created = e.target.value; retitle(); } });
 
-  const actionBox = h('div');
-  const drawAction = () => actionBox.replaceChildren(f.needsAction ? h('div', { class: 'two' },
-    field('What', actionSelect(f.action, (e) => { f.action = e.target.value; })),
-    field('By', h('input', { type: 'date', value: f.dueDate, oninput: (e) => { f.dueDate = e.target.value; } }))) : '');
-  drawAction();
-
-  const preview = h('img', { class: 'preview', alt: 'Document preview' });
+  const preview = h('img', { class: 'preview', alt: 'Open the scan' });
   pl.thumbUrl(docId).then((u) => { preview.src = u; }).catch(() => {});
-  const hints = [];
-  if (amount && firstTime) hints.push(`Amount found: ${amount.currency || ''} ${amount.value}`);
-  if (due && firstTime) hints.push(`Date to act by found: ${fmtDate(due.value)}`);
-  if (habits && corrId) hints.push(`Filed like your last ${habits.sample} from ${nameOf(corrs, corrId)}`);
 
   const save = async () => {
-    const tagIds = new Set(f.tags);
-    const ensureTag = async ([name, color]) => (await pl.ensureTag(name, color)).id;
-    if (f.important) tagIds.add(await ensureTag(pl.TAGS.important));
-    if (f.needsAction) tagIds.add(await ensureTag(pl.TAGS.action));
-    const custom = (doc.custom_fields || []).filter((c) => ![fieldId('due'), fieldId('amount'), fieldId('action')].includes(c.field));
-    if (f.needsAction && f.dueDate) custom.push({ field: (await pl.ensureField(...pl.FIELDS.due)).id, value: f.dueDate });
-    if (f.needsAction && f.action) custom.push({ field: (await pl.ensureField(...pl.FIELDS.action)).id, value: f.action });
-    if (f.amount) custom.push({ field: (await pl.ensureField(...pl.FIELDS.amount)).id, value: normaliseMoney(f.amount) });
     await pl.patchDoc(docId, {
       title: f.title.trim() || doc.title, correspondent: f.correspondent, document_type: f.document_type,
-      created: f.created, tags: [...tagIds], custom_fields: custom,
+      created: f.created, tags: [...f.tags],
     });
     if (f.note.trim()) await pl.addNote(docId, f.note.trim());
     const rec = localId ? await store.get('saved', localId) : (await queue.savedHistory()).find((r) => r.docId === docId);
     if (rec) await store.put('saved', { ...rec, reviewed: true, title: f.title });
   };
 
-  sheet.setTitle(doc.title);
+  sheet.setTitle('Details');
   sheet.setBody([
-    h('div', { class: 'review-top' }, preview, h('div', { class: 'grow' },
-      field('Title', title),
-      h('div', { class: 'two' }, field('Date', created), field('Amount', h('input', { value: f.amount, placeholder: 'e.g. 42.50', inputmode: 'decimal', oninput: (e) => { f.amount = e.target.value; } }))),
-      dateChips.length ? h('div', { class: 'chips' }, h('span', { class: 'muted small' }, 'Dates found:'), dateChips.map((d) => h('button', { class: 'chip sug', onclick: () => { f.created = d; created.value = d; retitle(); } }, fmtDate(d)))) : null)),
-    hints.length ? h('ul', { class: 'found' }, hints.map((x) => h('li', {}, x))) : null,
+    h('div', { class: 'review-top' },
+      h('button', { class: 'preview-btn', onclick: () => openViewer(docId, f.title), 'aria-label': 'Open the scan' }, preview),
+      h('div', { class: 'grow' },
+        field('Name', title),
+        field('Date', created),
+        dateChips.length ? h('div', { class: 'chips' }, h('span', { class: 'muted small' }, 'Dates in the text:'), dateChips.map((d) => h('button', { class: 'chip sug', onclick: () => { f.created = d; created.value = d; retitle(); } }, fmtDate(d)))) : null)),
     field('Sender', corrRow),
     field('Type', typeRow),
     h('div', { class: 'field' }, h('span', {}, 'Tags'), tagBox),
-    h('div', { class: 'toggles' },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.important, onchange: (e) => { f.important = e.target.checked; } }), ' Important'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: f.needsAction, onchange: (e) => { f.needsAction = e.target.checked; drawAction(); } }), ' Needs action')),
-    actionBox,
     field('Add a note', h('textarea', { rows: 2, oninput: (e) => { f.note = e.target.value; } })),
     pl.docLink(docId) ? h('a', { class: 'small', href: pl.docLink(docId), target: '_blank', rel: 'noopener' }, 'Open in Paperless ↗') : null,
   ]);
   sheet.setActions([
     h('button', { class: 'btn primary big grow', onclick: async (e) => {
       e.target.disabled = true;
-      try { await save(); closeSheet(); toast('Filed ✓'); render(); }
-      catch (err) { e.target.disabled = false; toast('Could not update: ' + err.message, { error: true }); }
-    } }, 'Looks right — file it'),
+      try { await save(); closeSheet(); toast('Saved'); render(); }
+      catch (err) { e.target.disabled = false; toast('Could not save: ' + err.message, { error: true }); }
+    } }, 'Save'),
   ]);
 }
 
-function normaliseMoney(v) {
-  const m = String(v).trim().match(/^([A-Z]{3})?\s*(-?\d+(?:[.,]\d{1,2})?)$/i);
-  if (!m) return String(v);
-  return `${m[1] ? m[1].toUpperCase() : ''}${(+m[2].replace(',', '.')).toFixed(2)}`;
+// ---------- viewer ----------
+// Shows the pages of a document from the archive. Scans saved with a colour copy can switch to it.
+let pdfjsLib = null;
+async function loadPdfjs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import('./vendor/pdfjs/pdf.min.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
+  }
+  return pdfjsLib;
+}
+
+async function openViewer(docId, title = '') {
+  closeSheet();
+  const pagesEl = h('div', { class: 'viewer-pages' }, h('p', { class: 'muted viewer-msg' }, 'Loading…'));
+  const toggle = h('div', { class: 'seg viewer-seg', hidden: true });
+  const titleEl = h('div', { class: 'viewer-title' }, title);
+  const wrap = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true' },
+    h('div', { class: 'viewer-bar' },
+      h('button', { class: 'icon', 'aria-label': 'Close', onclick: () => close() }, '✕'),
+      titleEl,
+      h('button', { class: 'btn small', onclick: () => { close(); openEditor(docId); } }, 'Details')),
+    toggle, pagesEl);
+  const urls = [];
+  let pdf = null, observer = null;
+  const close = () => { observer?.disconnect(); pdf?.destroy?.(); urls.forEach((u) => URL.revokeObjectURL(u)); wrap.remove(); document.body.classList.remove('locked'); };
+  wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.body.append(wrap);
+  document.body.classList.add('locked');
+  wrap.querySelector('.icon').focus();
+
+  try {
+    const meta = await pl.doc(docId);
+    titleEl.textContent = meta.title;
+    // The original keeps any colour copies; Paperless's archived PDF is the fallback for other file types.
+    let file = await pl.file(docId, { original: true });
+    if (!/pdf/i.test(file.type)) {
+      if (/^image\//i.test(file.type)) {
+        const u = URL.createObjectURL(new Blob([file.data], { type: file.type }));
+        urls.push(u);
+        pagesEl.replaceChildren(h('img', { class: 'viewer-page', src: u, alt: 'Page 1' }));
+        return;
+      }
+      file = await pl.file(docId);
+    }
+    const lib = await loadPdfjs();
+    pdf = await lib.getDocument({
+      data: new Uint8Array(file.data),
+      wasmUrl: new URL('./vendor/pdfjs/wasm/', location.href).href,
+      standardFontDataUrl: new URL('./vendor/pdfjs/standard_fonts/', location.href).href,
+    }).promise;
+
+    // Render pages as they scroll into view, at the width they're shown.
+    const slots = [];
+    for (let n = 1; n <= pdf.numPages; n++) slots.push(h('div', { class: 'viewer-page slot', 'data-n': n }));
+    pagesEl.replaceChildren(...slots);
+    const first = await pdf.getPage(1), vp0 = first.getViewport({ scale: 1 });
+    slots.forEach((s) => { s.style.aspectRatio = `${vp0.width} / ${vp0.height}`; });
+    const renderPage = async (slot) => {
+      if (slot.dataset.done) return;
+      slot.dataset.done = '1';
+      const page = await pdf.getPage(+slot.dataset.n);
+      const vp1 = page.getViewport({ scale: 1 });
+      const scale = Math.min(3, (slot.clientWidth || 800) * Math.min(2, devicePixelRatio || 1) / vp1.width);
+      const vp = page.getViewport({ scale });
+      const cv = h('canvas', { width: Math.floor(vp.width), height: Math.floor(vp.height) });
+      await page.render({ canvas: cv, canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      slot.style.aspectRatio = `${vp.width} / ${vp.height}`;
+      slot.replaceChildren(cv);
+    };
+    observer = new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && renderPage(e.target)), { root: wrap, rootMargin: '600px 0px' });
+    slots.forEach((s) => observer.observe(s));
+    const cleanView = slots;
+
+    // Colour copies embedded by Capture (colour-page-001.jpg, ...).
+    // pdf.js 6 returns a Map of name -> {filename}; the bytes are fetched separately.
+    const att = await pdf.getAttachments().catch(() => null);
+    const entries = att instanceof Map ? [...att] : Object.entries(att || {});
+    const colour = entries.filter(([, a]) => /^colour-page-\d+\.jpe?g$/i.test(a.filename))
+      .sort((a, b) => a[1].filename.localeCompare(b[1].filename));
+    if (colour.length) {
+      let colourView = null;
+      const show = (which) => {
+        [...toggle.children].forEach((b) => b.classList.toggle('on', b.dataset.v === which));
+        if (which === 'colour') {
+          colourView ??= colour.map(([key, a], i) => {
+            const img = h('img', { class: 'viewer-page', alt: `Page ${i + 1} in colour` });
+            Promise.resolve(a.content || pdf.getAttachmentContent(key)).then((data) => {
+              const u = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
+              urls.push(u); img.src = u;
+            }).catch(() => { img.alt = 'Could not load this colour page'; });
+            return img;
+          });
+          pagesEl.replaceChildren(...colourView);
+        } else pagesEl.replaceChildren(...cleanView);
+      };
+      toggle.replaceChildren(
+        h('button', { class: 'on', 'data-v': 'clean', onclick: () => show('clean') }, 'Scan'),
+        h('button', { 'data-v': 'colour', onclick: () => show('colour') }, 'Colour'));
+      toggle.hidden = false;
+    }
+  } catch (e) {
+    pagesEl.replaceChildren(h('p', { class: 'err viewer-msg' }, pl.isOffline(e) ? 'The archive isn’t reachable.' : 'Could not show this document: ' + e.message));
+  }
 }
 
 // ---------- find ----------
@@ -746,10 +788,10 @@ function renderFind(main) {
     try {
       const r = findQuery.trim() ? await pl.search(findQuery.trim()) : await pl.recent(25);
       results.replaceChildren(...(r.results.length ? r.results.map((d) =>
-        docRow(d.id, d.title, [fmtDate(String(d.created).slice(0, 10)), stripTags(d.__search_hit__?.highlights || '')].filter(Boolean).join(' · '), () => openEditor(d.id), 'Edit'))
-        : [h('div', { class: 'empty' }, 'No matches.')]));
+        docRow(d.id, d.title, [fmtDate(String(d.created).slice(0, 10)), stripTags(d.__search_hit__?.highlights || '')].filter(Boolean).join(' · '), () => openViewer(d.id, d.title)))
+        : [h('div', { class: 'empty' }, 'No matches')]));
     } catch (e) {
-      results.replaceChildren(h('div', { class: 'empty' }, pl.isOffline(e) ? 'Your archive isn’t reachable right now.' : e.message));
+      results.replaceChildren(h('div', { class: 'empty' }, pl.isOffline(e) ? 'The archive isn’t reachable.' : e.message));
     }
   }
   run();
@@ -764,29 +806,27 @@ function openSettings(firstRun = false) {
   const token = h('input', { type: 'password', value: pl.getToken(), autocomplete: 'off', placeholder: 'Paste your Paperless API token' });
   const status = h('p', { class: 'small muted' });
   const pattern = h('input', { value: settings.titlePattern });
-  const remind = h('input', { type: 'number', min: 0, max: 60, value: settings.remindDays });
+  const keepColour = h('input', { type: 'checkbox', checked: settings.keepColour });
   const mode = h('select', {}, [['document', 'Clean scan (black & white)'], ['color', 'Colour'], ['original', 'Original photo']].map(([v, l]) => h('option', { value: v, selected: settings.mode === v }, l)));
   const test = async () => {
     pl.setToken(token.value);
     status.textContent = 'Checking…';
-    try { const r = await pl.api('documents/?page_size=1'); status.textContent = `Connected ✓ — ${r.count} documents in your archive.`; return true; }
-    catch (e) { status.textContent = e.status === 401 || e.status === 403 ? 'That token was rejected.' : 'Could not reach your archive: ' + e.message; return false; }
+    try { const r = await pl.api('documents/?page_size=1'); status.textContent = `Connected. ${r.count} documents.`; return true; }
+    catch (e) { status.textContent = e.status === 401 || e.status === 403 ? 'Paperless rejected this token.' : 'Could not reach Paperless: ' + e.message; return false; }
   };
-  openSheet(firstRun ? 'Connect your archive' : 'Settings', [
-    firstRun && h('p', {}, 'In Paperless, open your profile (top right) → “API Auth Token”, copy it, and paste it here. It’s stored only on this device.'),
+  openSheet(firstRun ? 'Connect to Paperless' : 'Settings', [
+    firstRun && h('p', {}, 'In Paperless, open your profile (top right), then “API Auth Token”. Paste the token here. It is stored only on this device.'),
     field('Paperless API token', token),
     h('button', { class: 'btn small', onclick: test }, 'Test connection'), status,
-    field('Title style', pattern),
-    h('p', { class: 'hint' }, 'Use {sender}, {type}, {month} (2026-11) or {date} (2026-11-04).'),
     field('Default look for camera pages', mode),
-    field('Remind me this many days before something is due', remind),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: window.Notification?.permission === 'granted', onchange: async (e) => {
-      if (e.target.checked) e.target.checked = (await Notification.requestPermission()) === 'granted';
-    } }), ' Show a notification for due items when I open the app'),
+    h('label', { class: 'check' }, keepColour, ' Keep a colour copy of clean-scanned pages'),
+    h('p', { class: 'hint' }, 'Stored inside the same PDF. Switch to it in the viewer. Makes each scan about twice as big.'),
+    field('Suggested name for unnamed documents', pattern),
+    h('p', { class: 'hint' }, 'Use {sender}, {type}, {month} (2026-11) or {date} (2026-11-04).'),
   ], [h('button', { class: 'btn primary big grow', onclick: async () => {
     settings.titlePattern = pattern.value || settings.titlePattern;
     settings.mode = mode.value;
-    settings.remindDays = +remind.value || 0;
+    settings.keepColour = keepColour.checked;
     saveSettings();
     if (await test()) { closeSheet(); render(); queue.kick(); }
   } }, 'Save')]);
@@ -828,21 +868,6 @@ function toast(text, { sticky = false, error = false } = {}) {
   return t;
 }
 
-// ---------- reminders ----------
-async function remindIfDue() {
-  try {
-    const soon = (await dueItems()).filter((i) => i.due && daysUntil(i.due) <= settings.remindDays);
-    const badge = $('#due-badge');
-    badge.textContent = soon.length || '';
-    badge.hidden = !soon.length;
-    const key = 'pc.notified.' + today();
-    if (soon.length && 'Notification' in window && Notification.permission === 'granted' && !localStorage.getItem(key)) {
-      localStorage.setItem(key, '1');
-      new Notification('Documents need attention', { body: soon.slice(0, 3).map((i) => `${i.doc.title} — ${i.due}`).join('\n'), tag: 'pc-due' });
-    }
-  } catch { /* offline */ }
-}
-
 // ---------- boot ----------
 async function consumeShared() {
   const shared = await store.all('shared');
@@ -870,7 +895,7 @@ async function boot() {
 
   queue.onChange((evt) => {
     if (evt.type === 'saved') {
-      toast(`Saved ✓ “${evt.doc.title}” is in your archive and searchable. Safe to toss the paper.`);
+      toast(`Saved: ${evt.doc.title}`);
       queue.pruneHistory();
     }
     if (view === 'home' && homeSections) {
@@ -884,7 +909,7 @@ async function boot() {
   render();
   updateOutboxBadge();
   if (!pl.getToken()) openSettings(true);
-  else { queue.kick(); remindIfDue(); }
+  else queue.kick();
   if (new URLSearchParams(location.search).has('shared')) { history.replaceState(null, '', '/'); consumeShared(); }
 }
 

@@ -49,7 +49,6 @@ async function listAll(kind) {
 export const correspondents = () => listAll('correspondents');
 export const documentTypes = () => listAll('document_types');
 export const tags = () => listAll('tags');
-export const customFields = () => listAll('custom_fields');
 export const invalidate = (kind) => { delete cache[kind]; };
 
 async function ensure(kind, name, extra) {
@@ -63,11 +62,7 @@ async function ensure(kind, name, extra) {
 export const ensureTag = (name, color = '#6b7c93') => ensure('tags', name, { color });
 export const ensureCorrespondent = (name) => ensure('correspondents', name, { matching_algorithm: 6 });
 export const ensureDocumentType = (name) => ensure('document_types', name, { matching_algorithm: 6 });
-export const ensureField = (name, data_type) => ensure('custom_fields', name, { data_type });
 
-// The fields this app uses for follow-ups. Created in your Paperless the first time they're needed.
-export const FIELDS = { due: ['Due date', 'date'], amount: ['Amount', 'monetary'], action: ['Action', 'string'] };
-export const TAGS = { important: ['Important', '#c0392b'], action: ['Action needed', '#d68910'] };
 
 // ---- Documents ----
 export async function upload(file, filename, meta = {}) {
@@ -123,6 +118,12 @@ export async function filingHabits(correspondentId) {
   // Tags you used on at least half of this sender's documents.
   const usualTags = [...tagCounts].filter(([, c]) => c >= Math.max(2, docs.length / 2)).map(([t]) => t);
   return { document_type: topType, tags: usualTags, sample: docs.length, lastTitle: docs[0].title };
+}
+
+/** The document file as an ArrayBuffer. original: the file as uploaded; otherwise Paperless's archived PDF. */
+export async function file(id, { original = false } = {}) {
+  const res = await api(`documents/${id}/${original ? 'download/?original=true' : 'preview/'}`, { raw: true });
+  return { data: await res.arrayBuffer(), type: res.headers.get('content-type') || '' };
 }
 
 export async function thumbUrl(id) {
