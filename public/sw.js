@@ -1,5 +1,5 @@
 // Offline shell + "Share to Capture" from other apps. Never caches documents or API responses.
-const CACHE = 'pc-shell-v2';
+const CACHE = 'pc-shell-v3';
 const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/imaging.js', '/paperless.js', '/queue.js', '/store.js',
   '/pdf.js', '/md5.js', '/extract.js', '/icon.svg', '/manifest.webmanifest'];
 

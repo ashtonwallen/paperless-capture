@@ -47,9 +47,10 @@ The [setup guide](docs/GUIDE.md) covers Docker, scanners, email and known limits
   scan the fronts first and the backs second to interleave the pages.
 - The outbox retries until Paperless confirms the upload. Checksums catch exact
   duplicates, and page fingerprints help spot re-scans.
-- Tap any document to see its pages, switch between the scan and the colour
-  copy, or edit its name, date, sender, type and tags. Paperless runs OCR, so
-  full-text search finds documents by any word on the page.
+- Tap any document to see its pages and switch between the scan and the
+  colour copy. From there you can share or download it, or edit its name,
+  date, sender, type and tags. Paperless runs OCR, so search finds documents
+  by any word on the page.
 
 ## Where the data goes
 

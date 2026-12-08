@@ -12,8 +12,8 @@ A small web app for phones and desktops (you can install it to the home screen) 
 - **Batch mode.** Choose one document, *split at blank sheets* (put a blank page between documents in the stack) or *each page separate*. *Interleave backs* handles double-sided stacks scanned all fronts first, then the flipped stack.
 - **Outbox.** Every capture stays on the device until Paperless has finished processing it and returned a document id. Only then is the local copy removed. If you're offline or the server is down, it retries automatically with backoff, and you can see what's waiting.
 - **Duplicates.** An exact file that's already in the archive is detected by checksum before upload. A re-scan of the same sheet is detected with a page fingerprint, and the app asks you before saving it.
-- **Viewer and details.** Tap a document to see its pages. Documents saved with colour copies have a *Scan / Colour* switch. *Details* edits the name, date, sender, type, tags and notes; Paperless's suggestions for sender, type, tags and dates show up there too. Documents that reach Paperless some other way (scanner consume folder, email rules) appear under *Unnamed* while they carry an inbox tag; naming one removes the tag.
-- **Find.** Full-text search across your whole archive. Tap any result to open it.
+- **Viewer and details.** Tap a document to see its pages. Documents saved with colour copies have a *Scan / Colour* switch. *Share* (on phones) and *Download* send what's on screen: the archived PDF with its text layer, or the colour pages as JPEGs. The pencil button edits the name, date, sender, type, tags and notes; Paperless's suggestions for sender, type, tags and dates show up there too. Documents that reach Paperless some other way (scanner consume folder, email rules) appear under *Unnamed* while they carry an inbox tag; naming one removes the tag.
+- **Search.** Full-text search across your whole archive. Tap any result to open it.
 
 ## Privacy
 

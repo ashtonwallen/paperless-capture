@@ -20,6 +20,32 @@ function h(tag, props = {}, ...kids) {
   for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : String(c));
   return el;
 }
+// ---------- icons (Feather-style strokes) ----------
+const ICONS = {
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  close: '<path d="M18 6L6 18M6 6l12 12"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  rotate: '<path d="M21 4v6h-6"/><path d="M20.5 15a8.5 8.5 0 1 1-2-8.8L21 10"/>',
+  left: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  right: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  share: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+};
+// Markup comes only from the constants above.
+function icon(name) {
+  const s = document.createElement('span');
+  s.className = 'ico';
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+  return s;
+}
+
 const $ = (s) => document.querySelector(s);
 // Plain dates ("2026-11-20") are calendar days, not UTC midnights: pin them to local noon.
 const fmtDate = (v) => new Date(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + 'T12:00:00' : v)
@@ -287,14 +313,14 @@ function renderBar() {
   if (view === 'session') {
     const count = plannedDocuments().length + session.files.length;
     bar.append(
-      h('button', { class: 'btn secondary big', onclick: scan, 'aria-label': 'Add page' }, '+ Page'),
+      h('button', { class: 'btn secondary big', onclick: scan }, icon('camera'), 'Add page'),
       h('button', { class: 'btn primary big grow', onclick: saveSession, disabled: !session.pages.length && !session.files.length },
         count > 1 ? `Save ${count} documents` : 'Save'),
     );
   } else {
     bar.append(
-      h('button', { class: 'btn secondary big', onclick: pickFiles }, 'Files'),
-      h('button', { class: 'btn primary big grow', onclick: scan }, 'Scan'),
+      h('button', { class: 'btn secondary big', onclick: pickFiles }, icon('file'), 'Files'),
+      h('button', { class: 'btn primary big grow', onclick: scan }, icon('camera'), 'Scan'),
     );
   }
 }
@@ -303,11 +329,12 @@ async function renderHome(main) {
   const pending = session.pages.length + session.files.length;
   if (pending) {
     main.append(h('button', { class: 'resume card', onclick: () => { view = 'session'; render(); } },
-      h('strong', {}, `Unsaved scan: ${pending} ${pending > 1 ? 'pages' : 'page'}`), h('span', {}, 'Open')));
+      h('span', {}, h('strong', {}, 'Scan in progress'), h('span', { class: 'sub' }, `${pending} ${pending > 1 ? 'pages' : 'page'}, not saved yet`)),
+      h('span', { class: 'go' }, 'Continue')));
   }
   const sections = {
-    outbox: section('Uploading', 'Kept on this phone until the archive has it.'),
-    review: section('Unnamed'),
+    outbox: section('Uploading', 'Kept on this phone until Paperless has it.', { hideEmpty: true }),
+    review: section('Unnamed', 'Give these a name so they’re easy to find.', { hideEmpty: true }),
     recent: section('Recently added'),
   };
   homeSections = sections;
@@ -317,14 +344,14 @@ async function renderHome(main) {
   renderRecent(sections.recent);
 }
 
-function section(title, hint) {
-  const body = h('div', { class: 'list' }, h('div', { class: 'muted small' }, 'Loading…'));
+function section(title, hint, { hideEmpty = false } = {}) {
+  const body = h('div', { class: 'list' }, hideEmpty ? null : h('div', { class: 'muted small' }, 'Loading…'));
   const count = h('span', { class: 'count' });
-  const el = h('section', { class: 'section' }, h('h2', {}, title, count), hint && h('p', { class: 'hint' }, hint), body);
-  return { el, body, count, set(nodes, n) {
-    body.replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'empty' }, 'None')]));
+  const el = h('section', { class: 'section', hidden: hideEmpty }, h('h2', {}, title, count), hint && h('p', { class: 'hint' }, hint), body);
+  return { el, body, count, set(nodes, n, empty = 'None') {
+    body.replaceChildren(...(nodes.length ? nodes : [h('div', { class: 'empty' }, empty)]));
     count.textContent = n ? String(n) : '';
-    el.classList.toggle('quiet', !n);
+    el.hidden = hideEmpty && !nodes.length;
   } };
 }
 
@@ -370,13 +397,15 @@ async function needsReview() {
 
 async function renderReview(sec) {
   const list = await needsReview();
-  sec.set(list.map((r) => docRow(r.docId, r.title, `added ${fmtDate(r.when)}`, () => openEditor(r.docId, r.localId), 'Name')), list.length);
+  sec.set(list.map((r) => docRow(r.docId, r.title, `added ${fmtDate(r.when)}`, () => openEditor(r.docId, r.localId), 'Add name')), list.length);
 }
 
 async function renderRecent(sec) {
   try {
-    const r = await pl.recent(12);
-    sec.set(r.results.map((d) => docRow(d.id, d.title, `added ${fmtDate(Date.parse(d.added))}`, () => openViewer(d.id, d.title))), 0);
+    const r = await pl.recent(15);
+    const rows = r.results.map((d) => docRow(d.id, d.title, `added ${fmtDate(Date.parse(d.added))}`, () => openViewer(d.id, d.title)));
+    if (r.count > r.results.length) rows.push(h('button', { class: 'btn ghost more', onclick: () => { view = 'find'; render(); } }, `Search all ${r.count} documents`));
+    sec.set(rows, 0, 'Nothing here yet. Tap Scan to add your first document.');
   } catch (e) {
     sec.set([h('div', { class: 'empty' }, pl.isOffline(e) ? 'Archive not reachable. New scans wait in Uploading.' : e.message)], 0);
   }
@@ -388,7 +417,7 @@ function docRow(id, title, sub, onOpen, label) {
   return h('div', { class: 'row tappable', onclick: onOpen, role: 'button', tabindex: 0, onkeydown: (e) => e.key === 'Enter' && onOpen() },
     thumb,
     h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)),
-    label ? h('div', { class: 'row-actions' }, h('span', { class: 'btn small ghost' }, label)) : null);
+    label ? h('span', { class: 'row-label' }, label) : null);
 }
 
 // ---------- capture session view ----------
@@ -399,7 +428,7 @@ function renderSession(main) {
   groups.forEach((g, i) => g.forEach((p) => docOf.set(p.id, i + 1)));
 
   const splitSel = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'How to split pages' },
-    [['one', 'One document'], ['blank', 'Split at blank sheets'], ['each', 'Each page separate']].map(([v, label]) =>
+    [['one', 'One document'], ['blank', 'Split at blanks'], ['each', 'Each page']].map(([v, label]) =>
       h('button', { class: session.split === v ? 'on' : '', role: 'radio', 'aria-checked': session.split === v,
         onclick: () => { session.split = settings.split = v; saveSettings(); render(); } }, label)));
 
@@ -410,21 +439,28 @@ function renderSession(main) {
       oninput: (e) => { session.names[key] = e.target.value; saveNames(); } }));
   const pageRange = (g) => { const a = pages.indexOf(g[0]) + 1, b = pages.indexOf(g[g.length - 1]) + 1; return a === b ? `page ${a}` : `pages ${a}–${b}`; };
 
+  const blanks = pages.filter((p) => p.quality.blank).length;
+  const splitHint = { one: '', blank: 'A blank sheet starts a new document.', each: 'Every page is saved as its own document.' }[session.split];
   main.append(
     h('div', { class: 'session-head' },
       h('h1', {}, pages.length ? `${pages.length} page${pages.length > 1 ? 's' : ''}` : 'New scan'),
-      h('div', { class: 'head-actions' },
-        pages.length > 1 ? h('button', { class: 'btn ghost small', onclick: async () => { await interleaveDuplex(); render(); } }, 'Interleave backs') : null,
-        h('button', { class: 'btn ghost small', onclick: async () => {
-          if (await confirmDialog('Discard this scan?', 'Unsaved pages are deleted from this phone.', 'Discard', 'Keep')) {
-            await clearSession(); view = 'home'; render();
-          } } }, 'Discard'))),
+      (pages.length || session.files.length) ? h('button', { class: 'btn ghost small danger', onclick: async () => {
+        if (await confirmDialog('Discard this scan?', 'Unsaved pages are deleted from this phone.', 'Discard', 'Keep')) {
+          await clearSession(); view = 'home'; render();
+        } } }, icon('trash'), 'Discard') : ''),
     single ? nameInput('doc', null, 'Name this document') : '',
-    pages.length > 1 ? splitSel : '',
-    session.split === 'one' && pages.length ? h('label', { class: 'check' },
+    pages.length > 1 ? h('div', { class: 'split' }, splitSel,
+      h('div', { class: 'split-foot' },
+        h('span', { class: 'hint' }, splitHint),
+        h('button', { class: 'btn ghost small', title: 'For a double-sided stack: scan all fronts, flip the stack, then scan all backs.',
+          onclick: async () => { await interleaveDuplex(); render(); } }, 'Interleave backs'))) : '',
+    session.split === 'one' && blanks ? h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: session.skipBlank, onchange: (e) => { session.skipBlank = settings.skipBlank = e.target.checked; saveSettings(); render(); } }),
-      ' Skip blank pages') : '',
+      ` Leave out ${blanks === 1 ? 'the blank page' : `${blanks} blank pages`}`) : '',
   );
+  if (!pages.length && !session.files.length) {
+    main.append(h('p', { class: 'hint' }, 'Take a photo of each page. You can fix the crop, reorder pages and split a stack into several documents before saving.'));
+  }
   if (!single) {
     // Switched from one document to several: the name typed so far goes to the first one.
     const firstKey = groups[0]?.[0]?.id ?? session.files[0]?.id;
@@ -457,18 +493,18 @@ function renderSession(main) {
         groups.length > 1 && docOf.get(p.id) ? h('span', { class: 'pill' }, `Doc ${docOf.get(p.id)}`) : null,
         warn.length ? h('span', { class: 'pill ' + (p.quality.blank ? '' : 'warnpill') }, warn.join(', ')) : null),
       h('div', { class: 'page-tools' },
-        h('button', { class: 'icon', title: 'Move earlier', 'aria-label': 'Move earlier', disabled: i === 0, onclick: async () => { await reorder(p.id, -1); render(); } }, '←'),
-        h('button', { class: 'icon', title: 'Rotate', 'aria-label': 'Rotate', onclick: async () => { p.rotation = (p.rotation + 1) % 4; reprocess(p); await persistPage(p); render(); } }, '↻'),
-        h('button', { class: 'icon', title: 'Move later', 'aria-label': 'Move later', disabled: i === pages.length - 1, onclick: async () => { await reorder(p.id, 1); render(); } }, '→')));
+        h('button', { class: 'icon', title: 'Move earlier', 'aria-label': `Move page ${i + 1} earlier`, disabled: i === 0, onclick: async () => { await reorder(p.id, -1); render(); } }, icon('left')),
+        h('button', { class: 'icon', title: 'Rotate', 'aria-label': `Rotate page ${i + 1}`, onclick: async () => { p.rotation = (p.rotation + 1) % 4; reprocess(p); await persistPage(p); render(); } }, icon('rotate')),
+        h('button', { class: 'icon', title: 'Move later', 'aria-label': `Move page ${i + 1} later`, disabled: i === pages.length - 1, onclick: async () => { await reorder(p.id, 1); render(); } }, icon('right'))));
     grid.append(tile);
   });
   for (const f of session.files) {
     grid.append(h('div', { class: 'page file-tile' },
       h('div', { class: 'page-img file' }, (f.name.split('.').pop() || 'file').toUpperCase()),
       h('div', { class: 'page-meta' }, h('span', { class: 'fname' }, f.name)),
-      h('div', { class: 'page-tools' }, h('button', { class: 'icon', 'aria-label': 'Remove', onclick: async () => { await removeFromSession(f.id); render(); } }, '✕'))));
+      h('div', { class: 'page-tools end' }, h('button', { class: 'icon', title: 'Remove', 'aria-label': `Remove ${f.name}`, onclick: async () => { await removeFromSession(f.id); render(); } }, icon('trash')))));
   }
-  grid.append(h('button', { class: 'page add', onclick: scan }, h('span', {}, '+'), 'Add page'));
+  grid.append(h('button', { class: 'page add', onclick: scan }, icon('camera'), pages.length ? 'Add page' : 'Take a photo'));
   main.append(grid);
 }
 
@@ -543,13 +579,13 @@ function openPageEditor(p) {
     h('p', { class: 'hint' }, 'Drag the corners to the edges of the paper.'),
     cv,
     h('div', { class: 'row-actions wrap' },
-      h('button', { class: 'btn small', onclick: () => { corners = img.detectPage(p.raw).corners; draw(); } }, 'Auto-detect'),
+      h('button', { class: 'btn small', onclick: () => { corners = img.detectPage(p.raw).corners; draw(); } }, 'Detect edges'),
       h('button', { class: 'btn small', onclick: () => { corners = img.fullFrame(p.raw); draw(); } }, 'Whole photo'),
       h('button', { class: 'btn small', onclick: () => { camInput.dataset.replace = p.id; scan(); } }, 'Retake'),
-      h('button', { class: 'btn small danger', onclick: async () => { await removeFromSession(p.id); closeSheet(); render(); } }, 'Remove page')),
+      h('button', { class: 'btn small danger', onclick: async () => { await removeFromSession(p.id); closeSheet(); render(); } }, icon('trash'), 'Remove page')),
     field('Look', modeSeg),
-    pageWarnings(p).length ? h('p', { class: 'hint' }, 'Flagged: ' + pageWarnings(p).join(', ') + '. Apply clears the warning.') : null,
-  ], [h('button', { class: 'btn primary big grow', onclick: apply }, 'Apply')]);
+    pageWarnings(p).length ? h('p', { class: 'hint' }, 'Flagged: ' + pageWarnings(p).join(', ') + '. Done clears the warning.') : null,
+  ], [h('button', { class: 'btn primary big grow', onclick: apply }, 'Done')]);
 }
 
 // ---------- edit a document's details ----------
@@ -636,7 +672,7 @@ async function openEditor(docId, localId) {
   const dateChips = (sug.dates || []).filter((d) => d !== f.created).slice(0, 3);
   const created = h('input', { type: 'date', value: f.created, oninput: (e) => { f.created = e.target.value; retitle(); } });
 
-  const preview = h('img', { class: 'preview', alt: 'Open the scan' });
+  const preview = h('img', { class: 'preview', alt: '' });
   pl.thumbUrl(docId).then((u) => { preview.src = u; }).catch(() => {});
 
   const save = async () => {
@@ -649,7 +685,7 @@ async function openEditor(docId, localId) {
     if (rec) await store.put('saved', { ...rec, reviewed: true, title: f.title });
   };
 
-  sheet.setTitle('Details');
+  sheet.setTitle('Edit details');
   sheet.setBody([
     h('div', { class: 'review-top' },
       h('button', { class: 'preview-btn', onclick: () => openViewer(docId, f.title), 'aria-label': 'Open the scan' }, preview),
@@ -661,7 +697,7 @@ async function openEditor(docId, localId) {
     field('Type', typeRow),
     h('div', { class: 'field' }, h('span', {}, 'Tags'), tagBox),
     field('Add a note', h('textarea', { rows: 2, oninput: (e) => { f.note = e.target.value; } })),
-    pl.docLink(docId) ? h('a', { class: 'small', href: pl.docLink(docId), target: '_blank', rel: 'noopener' }, 'Open in Paperless ↗') : null,
+    pl.docLink(docId) ? h('a', { class: 'small ext', href: pl.docLink(docId), target: '_blank', rel: 'noopener' }, 'Open in Paperless') : null,
   ]);
   sheet.setActions([
     h('button', { class: 'btn primary big grow', onclick: async (e) => {
@@ -674,6 +710,7 @@ async function openEditor(docId, localId) {
 
 // ---------- viewer ----------
 // Shows the pages of a document from the archive. Scans saved with a colour copy can switch to it.
+// Share and Download send what's on screen: the archived PDF (with its text layer), or the colour pages.
 let pdfjsLib = null;
 async function loadPdfjs() {
   if (!pdfjsLib) {
@@ -683,28 +720,73 @@ async function loadPdfjs() {
   return pdfjsLib;
 }
 
+const safeName = (s) => (s || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'document';
+const canShareFiles = (files) => { try { return !!navigator.canShare?.({ files }); } catch { return false; } };
+
+function saveFile(file) {
+  const u = URL.createObjectURL(file);
+  const a = h('a', { href: u, download: file.name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60_000);
+}
+
 async function openViewer(docId, title = '') {
   closeSheet();
+  let name = title;
   const pagesEl = h('div', { class: 'viewer-pages' }, h('p', { class: 'muted viewer-msg' }, 'Loading…'));
-  const toggle = h('div', { class: 'seg viewer-seg', hidden: true });
+  const toggle = h('div', { class: 'seg viewer-seg', hidden: true, role: 'radiogroup', 'aria-label': 'Version' });
   const titleEl = h('div', { class: 'viewer-title' }, title);
-  const wrap = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true' },
+  const countEl = h('div', { class: 'viewer-count' });
+  const shareBtn = h('button', { class: 'icon', 'aria-label': 'Share', title: 'Share', hidden: true, onclick: () => share() }, icon('share'));
+  const saveBtn = h('button', { class: 'icon', 'aria-label': 'Download', title: 'Download', disabled: true, onclick: () => download() }, icon('download'));
+  const wrap = h('div', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Document' },
     h('div', { class: 'viewer-bar' },
-      h('button', { class: 'icon', 'aria-label': 'Close', onclick: () => close() }, '✕'),
-      titleEl,
-      h('button', { class: 'btn small', onclick: () => { close(); openEditor(docId); } }, 'Details')),
+      h('button', { class: 'icon', 'aria-label': 'Close', title: 'Close', onclick: () => close() }, icon('back')),
+      h('div', { class: 'viewer-head' }, titleEl, countEl),
+      shareBtn, saveBtn,
+      h('button', { class: 'icon', 'aria-label': 'Edit details', title: 'Edit details', onclick: () => { close(); openEditor(docId); } }, icon('edit'))),
     toggle, pagesEl);
   const urls = [];
-  let pdf = null, observer = null;
-  const close = () => { observer?.disconnect(); pdf?.destroy?.(); urls.forEach((u) => URL.revokeObjectURL(u)); wrap.remove(); document.body.classList.remove('locked'); };
+  let pdf = null, observer = null, closed = false;
+  let showing = 'clean', pdfFile = null, colourFiles = null;
+  const close = () => {
+    closed = true;
+    observer?.disconnect(); pdf?.destroy?.(); urls.forEach((u) => URL.revokeObjectURL(u));
+    wrap.remove(); document.body.classList.remove('locked');
+  };
   wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   document.body.append(wrap);
   document.body.classList.add('locked');
   wrap.querySelector('.icon').focus();
 
+  const currentFiles = async () => (showing === 'colour' ? Promise.all(colourFiles) : [await pdfFile]);
+  async function share() {
+    try {
+      const files = await currentFiles();
+      await navigator.share({ files, title: name });
+    } catch (e) {
+      if (e.name !== 'AbortError') toast('Could not share: ' + e.message, { error: true });
+    }
+  }
+  async function download() {
+    try { (await currentFiles()).forEach(saveFile); }
+    catch (e) { toast('Could not download: ' + e.message, { error: true }); }
+  }
+
   try {
     const meta = await pl.doc(docId);
-    titleEl.textContent = meta.title;
+    name = meta.title;
+    titleEl.textContent = name;
+    // The archived PDF has the OCR text, so it's the version to share. Fetch it now so Share works on the first tap.
+    pdfFile = pl.file(docId).then((f) => new File([f.data], safeName(name) + '.pdf', { type: f.type || 'application/pdf' }));
+    pdfFile.then((f) => {
+      if (closed) return;
+      saveBtn.disabled = false;
+      shareBtn.hidden = !canShareFiles([f]);
+    }).catch(() => {});
+
     // The original keeps any colour copies; Paperless's archived PDF is the fallback for other file types.
     let file = await pl.file(docId, { original: true });
     if (!/pdf/i.test(file.type)) {
@@ -712,9 +794,10 @@ async function openViewer(docId, title = '') {
         const u = URL.createObjectURL(new Blob([file.data], { type: file.type }));
         urls.push(u);
         pagesEl.replaceChildren(h('img', { class: 'viewer-page', src: u, alt: 'Page 1' }));
+        countEl.textContent = '1 page';
         return;
       }
-      file = await pl.file(docId);
+      file = { data: await (await pdfFile).arrayBuffer() };
     }
     const lib = await loadPdfjs();
     pdf = await lib.getDocument({
@@ -722,6 +805,8 @@ async function openViewer(docId, title = '') {
       wasmUrl: new URL('./vendor/pdfjs/wasm/', location.href).href,
       standardFontDataUrl: new URL('./vendor/pdfjs/standard_fonts/', location.href).href,
     }).promise;
+    if (closed) return;
+    countEl.textContent = `${pdf.numPages} page${pdf.numPages > 1 ? 's' : ''}`;
 
     // Render pages as they scroll into view, at the width they're shown.
     const slots = [];
@@ -754,22 +839,24 @@ async function openViewer(docId, title = '') {
     if (colour.length) {
       let colourView = null;
       const show = (which) => {
-        [...toggle.children].forEach((b) => b.classList.toggle('on', b.dataset.v === which));
+        showing = which;
+        [...toggle.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === which); b.setAttribute('aria-checked', b.dataset.v === which); });
         if (which === 'colour') {
-          colourView ??= colour.map(([key, a], i) => {
-            const img = h('img', { class: 'viewer-page', alt: `Page ${i + 1} in colour` });
-            Promise.resolve(a.content || pdf.getAttachmentContent(key)).then((data) => {
-              const u = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
-              urls.push(u); img.src = u;
-            }).catch(() => { img.alt = 'Could not load this colour page'; });
-            return img;
+          colourFiles ??= colour.map(([key, a], i) => Promise.resolve(a.content || pdf.getAttachmentContent(key))
+            .then((data) => new File([data], `${safeName(name)} - page ${i + 1}.jpg`, { type: 'image/jpeg' })));
+          colourView ??= colourFiles.map((p, i) => {
+            const im = h('img', { class: 'viewer-page', alt: `Page ${i + 1} in colour` });
+            p.then((f) => { const u = URL.createObjectURL(f); urls.push(u); im.src = u; })
+              .catch(() => { im.alt = 'Could not load this colour page'; });
+            return im;
           });
           pagesEl.replaceChildren(...colourView);
         } else pagesEl.replaceChildren(...cleanView);
+        wrap.scrollTo({ top: 0 });
       };
       toggle.replaceChildren(
-        h('button', { class: 'on', 'data-v': 'clean', onclick: () => show('clean') }, 'Scan'),
-        h('button', { 'data-v': 'colour', onclick: () => show('colour') }, 'Colour'));
+        h('button', { class: 'on', role: 'radio', 'aria-checked': true, 'data-v': 'clean', onclick: () => show('clean') }, 'Scan'),
+        h('button', { role: 'radio', 'aria-checked': false, 'data-v': 'colour', onclick: () => show('colour') }, 'Colour'));
       toggle.hidden = false;
     }
   } catch (e) {
@@ -780,13 +867,16 @@ async function openViewer(docId, title = '') {
 // ---------- find ----------
 function renderFind(main) {
   const results = h('div', { class: 'list' });
-  const input = h('input', { type: 'search', class: 'search', placeholder: 'Search any word in your documents', value: findQuery, enterkeyhint: 'search',
+  const input = h('input', { type: 'search', class: 'search', placeholder: 'Any word in your documents', 'aria-label': 'Search', value: findQuery, enterkeyhint: 'search',
     oninput: debounce((e) => { findQuery = e.target.value; run(); }, 300) });
-  main.append(h('h1', {}, 'Find'), input, results);
+  const label = h('div', { class: 'list-label' });
+  main.append(h('label', { class: 'search-box' }, icon('search'), input), label, results);
   async function run() {
     results.replaceChildren(h('div', { class: 'muted small' }, 'Searching…'));
+    const q = findQuery.trim();
     try {
-      const r = findQuery.trim() ? await pl.search(findQuery.trim()) : await pl.recent(25);
+      const r = q ? await pl.search(q) : await pl.recent(25);
+      label.textContent = q ? `${r.count} result${r.count === 1 ? '' : 's'}` : 'Recently added';
       results.replaceChildren(...(r.results.length ? r.results.map((d) =>
         docRow(d.id, d.title, [fmtDate(String(d.created).slice(0, 10)), stripTags(d.__search_hit__?.highlights || '')].filter(Boolean).join(' · '), () => openViewer(d.id, d.title)))
         : [h('div', { class: 'empty' }, 'No matches')]));
@@ -804,7 +894,7 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 // ---------- settings ----------
 function openSettings(firstRun = false) {
   const token = h('input', { type: 'password', value: pl.getToken(), autocomplete: 'off', placeholder: 'Paste your Paperless API token' });
-  const status = h('p', { class: 'small muted' });
+  const status = h('span', { class: 'small muted', role: 'status' });
   const pattern = h('input', { value: settings.titlePattern });
   const keepColour = h('input', { type: 'checkbox', checked: settings.keepColour });
   const mode = h('select', {}, [['document', 'Clean scan (black & white)'], ['color', 'Colour'], ['original', 'Original photo']].map(([v, l]) => h('option', { value: v, selected: settings.mode === v }, l)));
@@ -815,14 +905,17 @@ function openSettings(firstRun = false) {
     catch (e) { status.textContent = e.status === 401 || e.status === 403 ? 'Paperless rejected this token.' : 'Could not reach Paperless: ' + e.message; return false; }
   };
   openSheet(firstRun ? 'Connect to Paperless' : 'Settings', [
-    firstRun && h('p', {}, 'In Paperless, open your profile (top right), then “API Auth Token”. Paste the token here. It is stored only on this device.'),
-    field('Paperless API token', token),
-    h('button', { class: 'btn small', onclick: test }, 'Test connection'), status,
-    field('Default look for camera pages', mode),
-    h('label', { class: 'check' }, keepColour, ' Keep a colour copy of clean-scanned pages'),
-    h('p', { class: 'hint' }, 'Stored inside the same PDF. Switch to it in the viewer. Makes each scan about twice as big.'),
-    field('Suggested name for unnamed documents', pattern),
-    h('p', { class: 'hint' }, 'Use {sender}, {type}, {month} (2026-11) or {date} (2026-11-04).'),
+    h('h3', { class: 'group' }, 'Paperless'),
+    firstRun && h('p', { class: 'hint' }, 'In Paperless, open your profile (top right), then “API Auth Token”. Paste the token here. It is stored only on this device.'),
+    field('API token', token),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn small', onclick: test }, 'Test connection'), status),
+    !firstRun && h('h3', { class: 'group' }, 'Scanning'),
+    !firstRun && field('Default look for camera pages', mode),
+    !firstRun && h('label', { class: 'check' }, keepColour, ' Keep a colour copy of clean scans'),
+    !firstRun && h('p', { class: 'hint' }, 'Stored inside the same PDF, so the file is about twice as big. Switch to it in the viewer.'),
+    !firstRun && h('h3', { class: 'group' }, 'Names'),
+    !firstRun && field('Suggested name for unnamed documents', pattern),
+    !firstRun && h('p', { class: 'hint' }, 'Use {sender}, {type}, {month} (2026-11) or {date} (2026-11-04).'),
   ], [h('button', { class: 'btn primary big grow', onclick: async () => {
     settings.titlePattern = pattern.value || settings.titlePattern;
     settings.mode = mode.value;
@@ -839,9 +932,11 @@ function openSheet(title, body, actions = []) {
   const t = h('h2', {}, title), b = h('div', { class: 'sheet-body' }, body), a = h('div', { class: 'sheet-actions' }, actions);
   sheetEl = h('div', { class: 'sheet-wrap', onclick: (e) => { if (e.target === sheetEl) closeSheet(); } },
     h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' },
-      h('div', { class: 'sheet-head' }, t, h('button', { class: 'icon', 'aria-label': 'Close', onclick: closeSheet }, '✕')), b, a));
+      h('div', { class: 'sheet-head' }, t, h('button', { class: 'icon', 'aria-label': 'Close', title: 'Close', onclick: closeSheet }, icon('close'))), b, a));
+  sheetEl.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
   document.body.append(sheetEl);
   document.body.classList.add('locked');
+  sheetEl.querySelector('.sheet-head .icon').focus({ preventScroll: true });
   return {
     setTitle: (x) => { t.textContent = x; },
     setBody: (nodes) => b.replaceChildren(...nodes.filter(Boolean)),
@@ -853,9 +948,11 @@ function closeSheet() { sheetEl?.remove(); sheetEl = null; document.body.classLi
 function confirmDialog(title, text, yes = 'OK', no = 'Cancel') {
   return new Promise((resolve) => {
     const done = (v) => { d.remove(); resolve(v); };
+    const onKey = (e) => { if (e.key === 'Escape') done(false); };
     const d = h('div', { class: 'sheet-wrap center' }, h('div', { class: 'dialog', role: 'alertdialog' },
       h('h2', {}, title), h('p', {}, text),
       h('div', { class: 'row-actions end' }, h('button', { class: 'btn ghost', onclick: () => done(false) }, no), h('button', { class: 'btn primary', onclick: () => done(true) }, yes))));
+    d.addEventListener('keydown', onKey);
     document.body.append(d);
     d.querySelector('.btn.primary').focus();
   });
@@ -878,6 +975,7 @@ async function consumeShared() {
 
 async function boot() {
   document.body.append(camInput, fileInput);
+  $('#settings-btn').append(icon('settings'));
   $('#settings-btn').onclick = () => openSettings();
   document.querySelectorAll('.tab').forEach((t) => { t.onclick = () => { view = t.dataset.view; render(); }; });
   // Drop files anywhere on desktop.
@@ -902,22 +1000,13 @@ async function boot() {
       renderOutbox(homeSections.outbox);
       if (evt.type === 'saved') { renderReview(homeSections.review); renderRecent(homeSections.recent); }
     }
-    updateOutboxBadge();
   });
 
   if (session.pages.length || session.files.length) view = 'session';
   render();
-  updateOutboxBadge();
   if (!pl.getToken()) openSettings(true);
   else queue.kick();
   if (new URLSearchParams(location.search).has('shared')) { history.replaceState(null, '', '/'); consumeShared(); }
-}
-
-async function updateOutboxBadge() {
-  const n = (await queue.items()).length;
-  const b = $('#outbox-badge');
-  b.textContent = n ? `${n} in outbox` : '';
-  b.hidden = !n;
 }
 
 boot();
